@@ -1,7 +1,7 @@
-<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClassRoom Duo V2.1</title><style>body{font:16px system-ui;background:#101827;color:#fff;margin:20px}button{padding:12px;margin:5px;border:0;border-radius:9px;background:#2563eb;color:white;font:inherit}button:disabled{opacity:.4}video{width:48%;background:#000;border-radius:12px}#uid{overflow-wrap:anywhere}#status{color:#a5d8ff} </style><h1>ClassRoom Duo V2.1</h1><p id="status">Connexion à Firebase…</p><p>Identifiant de cette tablette : <code id="uid">…</code></p><button id="copy">Copier mon identifiant</button><p>Choisissez votre rôle à chaque séance :</p><button id="call" disabled>Appeler Karam</button><button id="join" disabled>Rejoindre Papa</button><button id="end">Quitter</button><div><video id="local" autoplay muted playsinline></video><video id="remote" autoplay playsinline></video></div><button id="mic">Micro</button><button id="cam">Caméra</button><button id="flip">Changer de caméra</button><script type="module">
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClassRoom Duo V3</title><style>body{font:16px system-ui;background:#101827;color:#fff;margin:20px}button{padding:12px;margin:5px;border:0;border-radius:9px;background:#2563eb;color:white;font:inherit}button:disabled{opacity:.4}video{width:48%;background:#000;border-radius:12px}#uid{overflow-wrap:anywhere}#status{color:#a5d8ff} #board{background:white;color:#172033;border-radius:12px;padding:10px;margin-top:16px}#paper{width:100%;aspect-ratio:4/3;display:block;background:white;touch-action:none;border:1px solid #ccd5df}#board button{padding:8px}#board button.selected{outline:3px solid #f59e0b}#boardStatus{font-size:14px} .videos video{width:24%;max-height:180px;object-fit:contain} @media(max-width:600px){.videos video{width:48%}}</style><h1>ClassRoom Duo V3</h1><p id="status">Connexion à Firebase…</p><p>Identifiant de cette tablette : <code id="uid">…</code></p><button id="copy">Copier mon identifiant</button><p>Choisissez votre rôle à chaque séance :</p><button id="call" disabled>Appeler Karam</button><button id="join" disabled>Rejoindre Papa</button><button id="end">Quitter</button><div class="videos"><video id="local" autoplay muted playsinline></video><video id="remote" autoplay playsinline></video></div><button id="mic">Micro</button><button id="cam">Caméra</button><button id="flip">Changer de caméra</button><section id="board"><h2>Tableau blanc partagé</h2><p id="boardStatus">Disponible pendant une séance.</p><div id="tools"><button id="pen">Stylo</button><button id="eraser">Gomme</button><label>Couleur <input id="ink" type="color" value="#172033"></label> <label>Épaisseur <input id="thick" type="range" min="2" max="18" value="4"></label><button id="clearBoard">Tout effacer</button><button id="saveBoard">Enregistrer PNG</button></div><canvas id="paper" width="1200" height="900"></canvas></section><script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,signInAnonymously,setPersistence,browserLocalPersistence} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
-import {getDatabase,ref,set,get,onValue,onChildAdded,push,remove} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-database.js';
+import {getDatabase,ref,set,get,onValue,onChildAdded,push,remove,child,runTransaction} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-database.js';
 const app=initializeApp({apiKey:'AIzaSyDRZ3u6TNQ0PYFWA02CWbczjHh7KluH1go',authDomain:'classroom-duo-3261d.firebaseapp.com',databaseURL:'https://classroom-duo-3261d-default-rtdb.europe-west1.firebasedatabase.app',projectId:'classroom-duo-3261d',appId:'1:144091424790:web:0edf455f8f14d3aeaf6d37'});const auth=getAuth(app),db=getDatabase(app),$=id=>document.getElementById(id),say=s=>$('status').textContent=s;let iceServers=[],pc,stream,subs=[],session,side,front=true,queue=[];const room=ref(db,'privateRoom');
 // Parse only data, never execute pasted JavaScript.
 function parseIce(raw){
@@ -20,14 +20,65 @@ function parseIce(raw){
  if(!servers.some(x=>x.urls.some(u=>/^turns?:/i.test(u))))throw Error('Aucun serveur TURN trouvé');return servers;
 }
 async function loadIce(){iceServers=parseIce((await get(ref(db,'turnConfig'))).val());}
-function stop(){subs.forEach(f=>f());subs=[];if(pc)pc.close();pc=null;stream?.getTracks().forEach(t=>t.stop());stream=null;$('local').srcObject=null;$('remote').srcObject=null;session=null;queue=[];$('call').disabled=$('join').disabled=false;}
+function stop(){detachBoard();subs.forEach(f=>f());subs=[];if(pc)pc.close();pc=null;stream?.getTracks().forEach(t=>t.stop());stream=null;$('local').srcObject=null;$('remote').srcObject=null;session=null;queue=[];$('call').disabled=$('join').disabled=false;}
 function fail(e){stop();say('Erreur : '+e.message);}
 async function media(){stream=await navigator.mediaDevices.getUserMedia({audio:true,video:{facingMode:front?'user':'environment'}});$('local').srcObject=stream;}
-async function setup(id,role){session=id;side=role;pc=new RTCPeerConnection({iceServers,iceTransportPolicy:'all'});stream.getTracks().forEach(t=>pc.addTrack(t,stream));pc.ontrack=e=>{$('remote').srcObject=e.streams[0];};pc.onconnectionstatechange=()=>{if(pc)say('Connexion vidéo : '+pc.connectionState+(pc.connectionState==='failed'?' — échec ICE, vérifiez le relais et le quota.':''));};pc.onicecandidateerror=e=>{console.warn('ICE error',e.errorCode);};pc.onicecandidate=e=>{if(e.candidate)push(ref(db,`privateRoom/sessions/${id}/${role}Ice`),e.candidate.toJSON()).catch(fail);};let other=role==='caller'?'callee':'caller';subs.push(onChildAdded(ref(db,`privateRoom/sessions/${id}/${other}Ice`),async s=>{try{if(pc?.remoteDescription)await pc.addIceCandidate(s.val());else queue.push(s.val());}catch(e){say(e.message);}},fail));subs.push(onValue(ref(db,`privateRoom/sessions/${id}/ended`),s=>{if(s.val()){stop();say('Séance terminée');}},fail));}
+async function setup(id,role){session=id;side=role;attachBoard(id);pc=new RTCPeerConnection({iceServers,iceTransportPolicy:'all'});stream.getTracks().forEach(t=>pc.addTrack(t,stream));pc.ontrack=e=>{$('remote').srcObject=e.streams[0];};pc.onconnectionstatechange=()=>{if(pc)say('Connexion vidéo : '+pc.connectionState+(pc.connectionState==='failed'?' — échec ICE, vérifiez le relais et le quota.':''));};pc.onicecandidateerror=e=>{console.warn('ICE error',e.errorCode);};pc.onicecandidate=e=>{if(e.candidate)push(ref(db,`privateRoom/sessions/${id}/${role}Ice`),e.candidate.toJSON()).catch(fail);};let other=role==='caller'?'callee':'caller';subs.push(onChildAdded(ref(db,`privateRoom/sessions/${id}/${other}Ice`),async s=>{try{if(pc?.remoteDescription)await pc.addIceCandidate(s.val());else queue.push(s.val());}catch(e){say(e.message);}},fail));subs.push(onValue(ref(db,`privateRoom/sessions/${id}/ended`),s=>{if(s.val()){stop();say('Séance terminée');}},fail));}
 async function remote(desc){await pc.setRemoteDescription(desc);const pending=queue.splice(0);for(const c of pending)await pc.addIceCandidate(c);}
 $('call').onclick=async()=>{try{stop();$('call').disabled=$('join').disabled=true;await loadIce();await media();let id=crypto.randomUUID();await setup(id,'caller');let offer=await pc.createOffer();await pc.setLocalDescription(offer);await set(ref(db,`privateRoom/sessions/${id}/offer`),{type:offer.type,sdp:offer.sdp});await set(ref(db,'privateRoom/current'),{id,created:Date.now()});say('En attente de Karam…');subs.push(onValue(ref(db,`privateRoom/sessions/${id}/answer`),async s=>{try{if(s.exists()&&pc&&!pc.remoteDescription)await remote(s.val());}catch(e){fail(e);}},fail));}catch(e){fail(e);}};
 $('join').onclick=async()=>{try{stop();$('call').disabled=$('join').disabled=true;let current=(await get(ref(db,'privateRoom/current'))).val();if(!current||Date.now()-current.created>3600000)throw Error('Aucun appel récent. Demandez à Papa de lancer une séance.');let id=current.id;let data=(await get(ref(db,`privateRoom/sessions/${id}`))).val();if(!data?.offer||data.ended||data.answer)throw Error('Séance indisponible.');await loadIce();await media();await setup(id,'callee');await remote(data.offer);let answer=await pc.createAnswer();await pc.setLocalDescription(answer);await set(ref(db,`privateRoom/sessions/${id}/answer`),{type:answer.type,sdp:answer.sdp});if(pc.connectionState!=='connected')say('Connexion en cours…');}catch(e){fail(e);}};
 $('end').onclick=async()=>{let id=session;stop();say('Séance terminée');if(id)try{await set(ref(db,`privateRoom/sessions/${id}/ended`),true);}catch(e){say(e.message);}};
 $('mic').onclick=()=>{let t=stream?.getAudioTracks()[0];if(t){t.enabled=!t.enabled;$('mic').textContent=t.enabled?'Micro actif':'Micro coupé';}};$('cam').onclick=()=>{let t=stream?.getVideoTracks()[0];if(t){t.enabled=!t.enabled;$('cam').textContent=t.enabled?'Caméra active':'Caméra coupée';}};$('flip').onclick=async()=>{if(!stream||!pc)return;try{let old=stream.getVideoTracks()[0];old.stop();front=!front;let v=await navigator.mediaDevices.getUserMedia({video:{facingMode:front?'user':'environment'}});let t=v.getVideoTracks()[0];await pc.getSenders().find(s=>s.track?.kind==='video').replaceTrack(t);stream.removeTrack(old);stream.addTrack(t);$('local').srcObject=stream;}catch(e){say(e.message);}};$('copy').onclick=()=>navigator.clipboard.writeText($('uid').textContent).catch(e=>say(e.message));
+
+const canvas=$('paper'),ctx=canvas.getContext('2d');
+let boardRef=null,boardOff=null,boardEpoch=null,marks={},active=null,tool='pen',boardReady=false,boardGeneration=0;
+function redraw(){
+ ctx.fillStyle='white';ctx.fillRect(0,0,1200,900);
+ const all=Object.entries(marks).sort((a,b)=>a[0].localeCompare(b[0])).map(x=>x[1]);
+ if(active)all.push(active);
+ for(const m of all){
+ if(!m||!Array.isArray(m.points)||!m.points.length)continue;
+ ctx.strokeStyle=m.tool==='eraser'?'white':m.color;ctx.fillStyle=ctx.strokeStyle;
+ ctx.lineWidth=m.width;ctx.lineCap='round';ctx.lineJoin='round';
+ ctx.beginPath();ctx.moveTo(m.points[0].x,m.points[0].y);
+ for(const p of m.points.slice(1))ctx.lineTo(p.x,p.y);
+ if(m.points.length===1){ctx.arc(m.points[0].x,m.points[0].y,m.width/2,0,Math.PI*2);ctx.fill();}else ctx.stroke();
+ }
+}
+function detachBoard(){boardGeneration++;boardOff?.();boardOff=null;boardRef=null;boardReady=false;boardEpoch=null;active=null;marks={};redraw();$('boardStatus').textContent='Disponible pendant une séance.';}
+function attachBoard(id){
+ detachBoard();const generation=boardGeneration;
+ boardRef=ref(db,`privateRoom/sessions/${id}/whiteboard`);
+ boardOff=onValue(boardRef,s=>{
+ if(generation!==boardGeneration)return;
+ const v=s.val()||{},epoch=v.epoch||'initial';
+ if(boardEpoch!==epoch){active=null;boardEpoch=epoch;}
+ marks=v.strokes||{};boardReady=true;redraw();$('boardStatus').textContent='Tableau partagé — prêt';
+ },e=>{$('boardStatus').textContent='Tableau : '+e.message;boardReady=false;});
+}
+function point(e){const r=canvas.getBoundingClientRect();return {x:Math.round(Math.max(0,Math.min(1200,(e.clientX-r.left)*1200/r.width))),y:Math.round(Math.max(0,Math.min(900,(e.clientY-r.top)*900/r.height)))};}
+canvas.onpointerdown=e=>{
+ if(!boardReady||active)return;e.preventDefault();canvas.setPointerCapture(e.pointerId);
+ active={tool,color:$('ink').value,width:Number($('thick').value),points:[point(e)],pointer:e.pointerId};redraw();
+};
+canvas.onpointermove=e=>{if(!active||active.pointer!==e.pointerId)return;e.preventDefault();if(active.points.length<5000)active.points.push(point(e));redraw();};
+canvas.onpointerup=async e=>{
+ if(!active||active.pointer!==e.pointerId)return;
+ const m=active;active=null;delete m.pointer;
+ const target=boardRef,epoch=boardEpoch,generation=boardGeneration;
+ if(!target)return;
+ const key=push(child(target,'strokes')).key;
+ marks[key]=m;redraw();
+ try{await runTransaction(target,v=>{v=v||{};if((v.epoch||'initial')!==epoch)return;return {...v,strokes:{...(v.strokes||{}),[key]:m}};});}
+ catch(e){if(generation===boardGeneration){delete marks[key];redraw();$('boardStatus').textContent=e.message;}}
+};
+canvas.onpointercancel=()=>{active=null;redraw();};
+$('pen').onclick=()=>{tool='pen';$('pen').classList.add('selected');$('eraser').classList.remove('selected');};
+$('eraser').onclick=()=>{tool='eraser';$('eraser').classList.add('selected');$('pen').classList.remove('selected');};
+$('pen').click();
+$('clearBoard').onclick=async()=>{if(!boardReady||!confirm('Effacer le tableau sur les deux tablettes ?'))return;try{await set(boardRef,{epoch:crypto.randomUUID()});}catch(e){$('boardStatus').textContent=e.message;}};
+$('saveBoard').onclick=()=>{const a=document.createElement('a');a.download='classroom-tableau.png';a.href=canvas.toDataURL('image/png');a.click();};
+redraw();
+
 try{await setPersistence(auth,browserLocalPersistence);let u=auth.currentUser|| (await signInAnonymously(auth)).user;$('uid').textContent=u.uid;say('Identifiant créé. Vérification des autorisations…');await get(room);await loadIce();$('call').disabled=$('join').disabled=false;say('Prêt — relais TURN configuré. Choisissez votre rôle.');}catch(e){say('Configuration ou accès Firebase : '+e.message);}
 </script></html>
